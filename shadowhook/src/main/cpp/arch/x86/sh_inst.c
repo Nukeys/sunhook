@@ -171,8 +171,10 @@ static int sh_inst_rewrite(sh_inst_t *self, uintptr_t target_addr, size_t needed
 
 static int sh_inst_safe_rewrite(sh_inst_t *self, uintptr_t target_addr, size_t needed,
                                 sh_inst_set_orig_addr_t set_orig_addr, void *set_orig_addr_arg) {
+#ifndef __APPLE__
   if (0 != sh_util_mprotect(target_addr, needed + SH_X86_INST_MAX_LEN, PROT_READ | PROT_WRITE | PROT_EXEC))
     return SHADOWHOOK_ERRNO_MPROT;
+#endif
 
   int r;
   SH_SIG_TRY(SIGSEGV, SIGBUS) {
@@ -185,18 +187,26 @@ static int sh_inst_safe_rewrite(sh_inst_t *self, uintptr_t target_addr, size_t n
   return r;
 }
 
-// Loops such as strcspn's branch back into the patched bytes. A linear sweep is sound because
-// clang keeps x86_64 jump tables in .rodata.
+// Loops such as strcspn's branch back into the patched bytes. ELF clang keeps x86_64 jump tables in
+// .rodata, but Mach-O clang puts them after the function's code, where a rip-relative lea points.
 static int sh_inst_check_branches(sh_inst_t *self, uintptr_t target_addr, size_t patch_len, uintptr_t func,
                                   size_t func_len) {
   int r = 0;
   SH_SIG_TRY(SIGSEGV, SIGBUS) {
+    uintptr_t data = func + func_len;
     for (uintptr_t pc = func; pc < func + func_len;) {
       sh_x86_inst_t inst;
       if (!sh_x86_decode((const uint8_t *)pc, &inst)) {
+        if (pc >= data) break;
         SH_LOG_WARN("x86: undecodable instruction at %" PRIxPTR ", target %" PRIxPTR, pc, target_addr);
         r = SHADOWHOOK_ERRNO_HOOK_REWRITE_FAILED;
         break;
+      }
+      if (0 != inst.disp_off) {
+        int32_t disp;
+        memcpy(&disp, (const uint8_t *)pc + inst.disp_off, sizeof(disp));
+        uintptr_t ref = (uintptr_t)((intptr_t)(pc + inst.len) + disp);
+        if (pc < ref && ref < data) data = ref;
       }
       bool in_backup = target_addr <= pc && pc < target_addr + self->backup_len;
       if (SH_X86_KIND_PLAIN != inst.kind && !in_backup) {

@@ -514,7 +514,23 @@ std::arch::global_asm!(
    ".size sunhook_instr_target, . - sunhook_instr_target",
 );
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", target_vendor = "apple"))]
+std::arch::global_asm!(
+   ".text",
+   ".globl _sunhook_instr_target",
+   ".private_extern _sunhook_instr_target",
+   ".p2align 4",
+   "_sunhook_instr_target:",
+   "add rdi, 1",
+   "add rdi, 2",
+   "add rdi, 4",
+   "add rdi, 8",
+   "add rdi, 16",
+   "mov eax, edi",
+   "ret",
+);
+
+#[cfg(all(target_arch = "x86_64", not(target_vendor = "apple")))]
 std::arch::global_asm!(
    ".text",
    ".globl sunhook_instr_target",

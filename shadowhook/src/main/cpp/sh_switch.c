@@ -31,7 +31,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#if defined(__x86_64__) && !defined(__ANDROID__) && !defined(_WIN32)
+#if defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)
 #include <asm/prctl.h>
 #include <sys/syscall.h>
 #ifndef ARCH_SHSTK_STATUS
@@ -925,7 +925,7 @@ int sh_switch_intercept(uintptr_t target_addr, sh_addr_info_t *addr_info, shadow
   // shadowhook_interceptor_glue calls out with the SysV convention.
   (void)target_addr, (void)addr_info, (void)pre, (void)data, (void)flags, (void)trace;
   return SHADOWHOOK_ERRNO_NOT_SUPPORT;
-#elif defined(__x86_64__) && !defined(__ANDROID__)
+#elif defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)
   // shadowhook_interceptor_glue leaves with a RET that no CALL pushed, which a CET shadow stack faults on.
   unsigned long long features = 0;
   if (0 == syscall(SYS_arch_prctl, ARCH_SHSTK_STATUS, &features) && (features & ARCH_SHSTK_SHSTK))

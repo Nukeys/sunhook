@@ -65,6 +65,19 @@ void sh_fixup_resume(const uintptr_t *from, const uintptr_t *to, size_t cnt) {
   mach_port_t task = mach_task_self();
   for (size_t i = 0; i < sh_fixup_threads_cnt; i++) {
     thread_act_t thread = sh_fixup_threads[i];
+#if defined(__x86_64__)
+    x86_thread_state64_t state;
+    mach_msg_type_number_t count = x86_THREAD_STATE64_COUNT;
+    if (cnt > 0 &&
+        KERN_SUCCESS == thread_get_state(thread, x86_THREAD_STATE64, (thread_state_t)&state, &count)) {
+      for (size_t j = 0; j < cnt; j++) {
+        if (state.__rip != from[j]) continue;
+        state.__rip = to[j];
+        thread_set_state(thread, x86_THREAD_STATE64, (thread_state_t)&state, count);
+        break;
+      }
+    }
+#else
     arm_thread_state64_t state;
     mach_msg_type_number_t count = ARM_THREAD_STATE64_COUNT;
     if (cnt > 0 &&
@@ -77,6 +90,7 @@ void sh_fixup_resume(const uintptr_t *from, const uintptr_t *to, size_t cnt) {
         break;
       }
     }
+#endif
     thread_resume(thread);
     mach_port_deallocate(task, thread);
   }

@@ -112,6 +112,11 @@ static size_t sh_hub_trampo_code_size;
 static size_t sh_hub_trampo_data_size;
 
 // hub trampoline template
+#ifdef __APPLE__
+#define SH_HUB_LABEL(name) "L_" #name
+#else
+#define SH_HUB_LABEL(name) ".L_" #name
+#endif
 extern void *sh_hub_trampo_template_data __asm__("sh_hub_trampo_template_data")
     __attribute__((visibility("hidden")));
 __attribute__((naked)) static void sh_hub_trampo_template(void) {
@@ -211,9 +216,9 @@ __attribute__((naked)) static void sh_hub_trampo_template(void) {
       "movq    %r10, 0xb8(%rsp)           \n"
 
       // Call sh_hub_push_stack()
-      "movq    .L_hub_ptr(%rip), %rdi     \n"
+      "movq    " SH_HUB_LABEL(hub_ptr) "(%rip), %rdi \n"
       "movq    0xc8(%rsp), %rsi           \n"
-      "callq   *.L_push_stack(%rip)       \n"
+      "callq   *" SH_HUB_LABEL(push_stack) "(%rip) \n"
 
       // Save the hook function's address to R11
       "movq    %rax, %r11                 \n"
@@ -240,12 +245,18 @@ __attribute__((naked)) static void sh_hub_trampo_template(void) {
       // Call hook function
       "jmpq    *%r11                      \n"
 
-      "sh_hub_trampo_template_data:"
-      ".global sh_hub_trampo_template_data;"
-      ".L_push_stack:"
-      ".quad 0;"
-      ".L_hub_ptr:"
-      ".quad 0;");
+#ifdef __APPLE__
+      // ld64 splits sections at symbols, and the hub copies code and data as one block.
+      ".private_extern sh_hub_trampo_template_data\n"
+      ".alt_entry sh_hub_trampo_template_data\n"
+#else
+      ".global sh_hub_trampo_template_data\n"
+#endif
+      "sh_hub_trampo_template_data:\n"
+      SH_HUB_LABEL(push_stack) ":\n"
+      ".quad 0\n"
+      SH_HUB_LABEL(hub_ptr) ":\n"
+      ".quad 0\n");
 #elif defined(__i386__)
   __asm__(
       // Reserve the slot that ret jumps through, save regparm registers. Keep esp 16-aligned at the call.

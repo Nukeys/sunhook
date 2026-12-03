@@ -13,19 +13,28 @@
 
 #define CTX_SIZE 0x1a0
 
-#ifdef __ELF__
+#if defined(__ELF__)
 #define SH_GLUE_CALLER shadowhook_interceptor_caller@PLT
+#define SH_GLUE shadowhook_interceptor_glue
+#elif defined(__APPLE__)
+// Mach-O symbols carry a leading underscore.
+#define SH_GLUE_CALLER _shadowhook_interceptor_caller
+#define SH_GLUE _shadowhook_interceptor_glue
 #else
 #define SH_GLUE_CALLER shadowhook_interceptor_caller
+#define SH_GLUE shadowhook_interceptor_glue
 #endif
 
   .text
-  .globl shadowhook_interceptor_glue
+  .globl SH_GLUE
+#ifdef __APPLE__
+  .private_extern SH_GLUE
+#endif
   .balign 16
 #ifdef __ELF__
   .type shadowhook_interceptor_glue, @function
 #endif
-shadowhook_interceptor_glue:
+SH_GLUE:
   .cfi_startproc
   .cfi_undefined rip
   // A signal may land on any instruction, so nothing is stored below rsp.

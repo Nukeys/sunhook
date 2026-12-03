@@ -44,8 +44,8 @@ fn main() {
       "sunhook only supports Android, glibc Linux, Windows and macOS, not {target_os} {target_env}"
    );
    assert!(
-      !darwin || target_arch == "aarch64",
-      "sunhook only supports aarch64 on macOS, not {target_arch}"
+      !darwin || matches!(target_arch.as_str(), "aarch64" | "x86_64"),
+      "sunhook only supports aarch64 and x86_64 on macOS, not {target_arch}"
    );
    assert!(
       !windows || target_arch == "x86_64",

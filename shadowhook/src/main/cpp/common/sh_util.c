@@ -272,10 +272,14 @@ uint32_t sh_util_arm_expand_imm(uint32_t opcode) {
 void sh_util_write_jit(uintptr_t dst, const void *src, size_t len) {
 #ifdef __APPLE__
   // Hooked memcpy or memset would run from MAP_JIT memory, which this thread cannot execute while writing.
+#ifdef __aarch64__
   pthread_jit_write_protect_np(0);
+#endif
   for (size_t i = 0; i < len; i++)
     __atomic_store_n((uint8_t *)dst + i, NULL == src ? 0 : ((const uint8_t *)src)[i], __ATOMIC_RELAXED);
+#ifdef __aarch64__
   pthread_jit_write_protect_np(1);
+#endif
 #else
   if (NULL == src)
     memset((void *)dst, 0, len);
@@ -288,6 +292,19 @@ void sh_util_write_jit(uintptr_t dst, const void *src, size_t len) {
 #ifdef __APPLE__
 // _kernelrpc_mach_vm_protect_trap, since the libsystem_kernel stubs may sit on the page being patched.
 static kern_return_t sh_util_vm_protect(uintptr_t addr, size_t len, vm_prot_t prot) {
+#if defined(__x86_64__)
+  // Mach traps take class 1 in the top byte of rax. The kernel clobbers rcx and r11, and Rosetta
+  // also returns with rdx changed.
+  uintptr_t rax = 0x1000000 | 14;
+  uintptr_t rdx = len;
+  register uintptr_t r10 __asm__("r10") = 0;
+  register uintptr_t r8 __asm__("r8") = (uintptr_t)prot;
+  __asm__ volatile("syscall"
+                   : "+a"(rax), "+d"(rdx), "+r"(r10), "+r"(r8)
+                   : "D"((uintptr_t)mach_task_self_), "S"(addr)
+                   : "rcx", "r11", "memory", "cc");
+  return (kern_return_t)rax;
+#else
   register uintptr_t x0 __asm__("x0") = mach_task_self_;
   register uintptr_t x1 __asm__("x1") = addr;
   register uintptr_t x2 __asm__("x2") = len;
@@ -299,22 +316,30 @@ static kern_return_t sh_util_vm_protect(uintptr_t addr, size_t len, vm_prot_t pr
                    :
                    : "memory", "cc");
   return (kern_return_t)x0;
+#endif
 }
 
 // The pages lose execute permission until the second trap returns, so nothing in between may call out.
 __attribute__((noinline)) static int sh_util_patch_text(uintptr_t start, size_t len, uintptr_t target_addr,
-                                                        const uint32_t *inst, size_t cnt, vm_prot_t prot) {
+                                                        const void *inst, size_t inst_len, vm_prot_t prot) {
   if (KERN_SUCCESS != sh_util_vm_protect(start, len, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY))
     return SHADOWHOOK_ERRNO_MPROT;
-  for (size_t i = 0; i < cnt; i++)
-    __atomic_store_n((uint32_t *)target_addr + i, inst[i], __ATOMIC_RELAXED);
+#if defined(__x86_64__)
+  for (size_t i = 0; i < inst_len; i++)
+    __atomic_store_n((uint8_t *)target_addr + i, ((const uint8_t *)inst)[i], __ATOMIC_RELAXED);
+#else
+  for (size_t i = 0; i < inst_len / 4; i++)
+    __atomic_store_n((uint32_t *)target_addr + i, ((const uint32_t *)inst)[i], __ATOMIC_RELAXED);
+#endif
   __atomic_thread_fence(__ATOMIC_SEQ_CST);
   if (KERN_SUCCESS != sh_util_vm_protect(start, len, prot)) return SHADOWHOOK_ERRNO_MPROT;
   return 0;
 }
 
 int sh_util_write_inst(uintptr_t target_addr, void *inst, size_t inst_len) {
+#if defined(__aarch64__)
   if (0 != target_addr % 4 || 0 != inst_len % 4) return SHADOWHOOK_ERRNO_WRITE_CRASH;
+#endif
 
   // The dyld shared cache maps as a read-only submap, so the real protection sits one level down.
   mach_vm_address_t region;
@@ -331,7 +356,13 @@ int sh_util_write_inst(uintptr_t target_addr, void *inst, size_t inst_len) {
   }
   if (target_addr < region || region + region_len < target_addr + inst_len) return SHADOWHOOK_ERRNO_MPROT;
 
-  if (info.protection & VM_PROT_WRITE) {
+  bool writable = info.protection & VM_PROT_WRITE;
+#if defined(__x86_64__)
+  // Rosetta drops write access from anonymous pages it has translated and restores it on the next
+  // store. Changing the protection there instead leaves the page read-only for good.
+  if (!info.external_pager && (info.max_protection & VM_PROT_WRITE)) writable = true;
+#endif
+  if (writable) {
     sh_util_write_jit(target_addr, inst, inst_len);
     return 0;
   }
@@ -343,7 +374,7 @@ int sh_util_write_inst(uintptr_t target_addr, void *inst, size_t inst_len) {
   if (start <= self + 0x400 && self < end) return SHADOWHOOK_ERRNO_MPROT;
 
   sh_fixup_stop();
-  int r = sh_util_patch_text(start, end - start, target_addr, inst, inst_len / 4, info.protection);
+  int r = sh_util_patch_text(start, end - start, target_addr, inst, inst_len, info.protection);
   if (0 == r) sh_util_clear_cache(target_addr, inst_len);
   sh_fixup_resume(NULL, NULL, 0);
   return r;
