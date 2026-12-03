@@ -42,6 +42,28 @@ static bool sh_linker_code_section(uintptr_t base, uintptr_t addr, uintptr_t *st
   return false;
 }
 
+// ARM64 entries hold a length, packed in the entry for flags 1 and 2, else in the first .xdata word.
+static DWORD sh_linker_pdata_end(uintptr_t base, const RUNTIME_FUNCTION *func) {
+#if defined(_M_ARM64)
+  DWORD data = func->UnwindData;
+  DWORD words;
+  switch (data & 3) {
+    case 0:
+      words = *(const DWORD *)(base + data) & 0x3FFFF;
+      break;
+    case 3:
+      return func->BeginAddress;
+    default:
+      words = (data >> 2) & 0x7FF;
+      break;
+  }
+  return func->BeginAddress + words * 4;
+#else
+  (void)base;
+  return func->EndAddress;
+#endif
+}
+
 // The .pdata entry covering rva in *found, else in *next the first entry past it. Entries are sorted by
 // BeginAddress, and a fragment chained to its primary through UNW_FLAG_CHAININFO keeps its own range.
 static void sh_linker_pdata(uintptr_t base, DWORD rva, const RUNTIME_FUNCTION **found,
@@ -55,7 +77,7 @@ static void sh_linker_pdata(uintptr_t base, DWORD rva, const RUNTIME_FUNCTION **
   size_t lo = 0, hi = dir->Size / sizeof(RUNTIME_FUNCTION);
   while (lo < hi) {
     size_t mid = lo + (hi - lo) / 2;
-    if (funcs[mid].EndAddress <= rva)
+    if (sh_linker_pdata_end(base, &funcs[mid]) <= rva)
       lo = mid + 1;
     else
       hi = mid;
@@ -77,7 +99,7 @@ int sh_linker_get_code_bounds(uintptr_t addr, uintptr_t *start, size_t *len) {
   sh_linker_pdata(base, (DWORD)(addr - base), &found, &next);
   if (NULL != found) {
     *start = base + found->BeginAddress;
-    *len = found->EndAddress - found->BeginAddress;
+    *len = sh_linker_pdata_end(base, found) - found->BeginAddress;
     return 0;
   }
 

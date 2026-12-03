@@ -86,9 +86,14 @@ void sh_fixup_resume(const uintptr_t *from, const uintptr_t *to, size_t cnt) {
     CONTEXT ctx;
     ctx.ContextFlags = CONTEXT_CONTROL;
     if (cnt > 0 && GetThreadContext(thread, &ctx)) {
+#if defined(_M_ARM64)
+      DWORD64 *pc = &ctx.Pc;
+#else
+      DWORD64 *pc = &ctx.Rip;
+#endif
       for (size_t j = 0; j < cnt; j++) {
-        if (ctx.Rip != from[j]) continue;
-        ctx.Rip = to[j];
+        if (*pc != from[j]) continue;
+        *pc = to[j];
         SetThreadContext(thread, &ctx);
         break;
       }

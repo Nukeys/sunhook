@@ -6,6 +6,17 @@ static DWORD sh_sig_tls = TLS_OUT_OF_INDEXES;
 // Copies only what RtlCaptureContext() saved and the guarded frame relies on, so the extended
 // state the fault's context may carry stays consistent with its ContextFlags.
 static void sh_sig_resume(CONTEXT *to, const CONTEXT *from) {
+#if defined(_M_ARM64)
+  to->Pc = from->Pc;
+  to->Sp = from->Sp;
+  to->Fp = from->Fp;
+  to->Lr = from->Lr;
+  memcpy(&to->X19, &from->X19, sizeof(DWORD64) * 10);
+  to->Cpsr = from->Cpsr;
+  to->Fpcr = from->Fpcr;
+  to->Fpsr = from->Fpsr;
+  memcpy(&to->V[8], &from->V[8], sizeof(ARM64_NT_NEON128) * 8);
+#else
   to->Rip = from->Rip;
   to->Rsp = from->Rsp;
   to->Rbp = from->Rbp;
@@ -19,6 +30,7 @@ static void sh_sig_resume(CONTEXT *to, const CONTEXT *from) {
   to->EFlags = from->EFlags;
   to->MxCsr = from->MxCsr;
   memcpy(&to->Xmm6, &from->Xmm6, sizeof(M128A) * 10);
+#endif
 }
 
 static LONG CALLBACK sh_sig_handler(EXCEPTION_POINTERS *info) {

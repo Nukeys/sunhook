@@ -48,8 +48,8 @@ fn main() {
       "sunhook only supports aarch64 and x86_64 on macOS, not {target_arch}"
    );
    assert!(
-      !windows || target_arch == "x86_64",
-      "sunhook only supports x86_64 on Windows, not {target_arch}"
+      !windows || matches!(target_arch.as_str(), "x86_64" | "aarch64"),
+      "sunhook only supports x86_64 and aarch64 on Windows, not {target_arch}"
    );
 
    let arch = match target_arch.as_str() {

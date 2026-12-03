@@ -36,6 +36,18 @@ _##f: %% \
 #define END(f) .cfi_endproc
 #define SYM(f) _##f
 #define LOCAL(l) L##l
+#elif defined(_WIN32)
+#define ENTRY(f)                            \
+  .globl f;                                 \
+  .balign 4;                                \
+  .text;                                    \
+  .def f; .scl 2; .type 32; .endef;         \
+f:                                          \
+  .cfi_startproc
+
+#define END(f) .cfi_endproc
+#define SYM(f) f
+#define LOCAL(l) .L##l
 #else
 #define ENTRY(f)      \
   .globl f;           \
